@@ -26,7 +26,7 @@ jobs:
       matrix:
         include:
           - target: windows
-            os: windows-latest
+            os: windows-2022
             output: export/release/windows/bin
           - target: linux
             os: ubuntu-latest
@@ -59,7 +59,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y g++ libx11-dev libxi-dev libxext-dev libxinerama-dev libxrandr-dev libgl-dev libgl1-mesa-dev libasound2-dev libpulse-dev libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev libegl-dev libdrm-dev libgbm-dev libdecor-0-dev libxcursor-dev libxss-dev libxxf86vm-dev libudev-dev libdbus-1-dev libvlc-dev libvlccore-dev
+          sudo apt-get install -y g++ libx11-dev libxi-dev libxext-dev libxinerama-dev libxrandr-dev libgl-dev libgl1-mesa-dev libasound2-dev libpulse-dev libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev libegl-dev libdrm-dev libgbm-dev libdecor-0-dev libxcursor-dev libxss-dev libxxf86vm-dev libudev-dev libdbus-1-dev libvlc-dev libvlccore-dev libpipewire-0.3-dev libxtst-dev
 
       - name: Setup haxelib
         run: haxelib setup "$RUNNER_TEMP/haxelib"
@@ -98,6 +98,7 @@ jobs:
           key: lime-${{ matrix.target }}-${{ env.NDK_VERSION }}-${{ hashFiles('hmm.json') }}
 
       - name: Rebuild Lime
+        timeout-minutes: 60
         if: steps.lime.outputs.cache-hit != 'true'
         run: |
           case "$RUNNER_OS" in
@@ -125,6 +126,7 @@ jobs:
             ndk;29.0.13113456
 
       - name: Configure Android
+        timeout-minutes: 60
         if: matrix.target == 'android'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
