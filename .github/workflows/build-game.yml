@@ -34,6 +34,10 @@ jobs:
           - target: mac
             os: macos-15
             output: export/release/macos/bin
+          - target: ios
+            os: macos-15
+            output: Funkin-iOS.ipa
+            flags: -nosign -DNO_FEATURE_MOBILE_ADVERTISEMENTS -DNO_FEATURE_MOBILE_IAP
           - target: android
             os: ubuntu-latest
             output: export/release/android/bin/app/build/outputs/apk/**/*.apk
@@ -107,6 +111,23 @@ jobs:
             Linux)   haxelib run lime rebuild linux -64 -release -nocffi ;;
           esac
 
+      - name: Configure iOS
+        if: matrix.target == 'ios'
+        timeout-minutes: 60
+        run: |
+          xcode=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -n 1)
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+          major=$(xcodebuild -version | head -n 1 | awk '{print $2}' | cut -d. -f1)
+          if [ "$major" -lt 26 ]; then
+            echo "IOS_EXTRA_FLAGS=-DNO_FEATURE_MOBILE_AGESIGNALS" >> "$GITHUB_ENV"
+          fi
+          if [ ! -f .haxelib/lime/git/ndll/iPhone/.built ]; then
+            haxelib run lime rebuild ios -release -nocffi
+            mkdir -p .haxelib/lime/git/ndll/iPhone
+            touch .haxelib/lime/git/ndll/iPhone/.built
+          fi
+
       - name: Setup Java
         if: matrix.target == 'android'
         uses: actions/setup-java@v5
@@ -162,7 +183,19 @@ jobs:
           echo "API_NG_ENC_KEY=$API_NG_ENC_KEY" >> .env
 
       - name: Build
-        run: haxelib run lime build ${{ matrix.target }} -release ${{ matrix.flags }} -DGITHUB_BUILD
+        run: haxelib run lime build ${{ matrix.target }} -release ${{ matrix.flags }} -DGITHUB_BUILD $IOS_EXTRA_FLAGS
+
+      - name: Package IPA
+        if: matrix.target == 'ios'
+        run: |
+          app=$(find export/release/ios/build -type d -name "*.app" -path "*iphoneos*" | head -n 1)
+          if [ -z "$app" ]; then
+            echo "No .app was produced"
+            exit 1
+          fi
+          mkdir Payload
+          cp -R "$app" Payload/
+          zip -qry Funkin-iOS.ipa Payload
 
       - name: Upload build
         uses: actions/upload-artifact@v4
