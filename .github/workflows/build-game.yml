@@ -146,7 +146,6 @@ jobs:
         shell: bash
     env:
       BUILD_DEFINES: ${{ github.event.inputs.build-defines || '-DGITHUB_BUILD' }}
-      HXCPP_CACHE_MB: 2500
     steps:
       - name: Make git happy
         run: |
@@ -176,17 +175,6 @@ jobs:
           cd .haxelib/hxcpp/git/tools/hxcpp
           haxe compile.hxml
           cd ../../../../..
-      - name: Restore hxcpp cache
-        uses: actions/cache@v5
-        with:
-          path: ${{ runner.temp }}/hxcpp-cache
-          key: haxe-hxcpp-${{ runner.os }}-${{ github.ref_name }}-${{ github.sha }}
-          restore-keys: |
-            haxe-hxcpp-${{ runner.os }}-${{ github.ref_name }}-
-            haxe-hxcpp-${{ runner.os }}-
-      - name: Enable hxcpp compile cache
-        run: |
-          echo "HXCPP_COMPILE_CACHE=$RUNNER_TEMP/hxcpp-cache" >> "$GITHUB_ENV"
       - name: Populate .env
         run: |
           touch .env
@@ -224,14 +212,11 @@ jobs:
         include:
           - target: linux
           - target: html5
-          # - target: android
     defaults:
       run:
         shell: bash
     env:
       BUILD_DEFINES: ${{ github.event.inputs.build-defines || '-DGITHUB_BUILD' }}
-      HXCPP_COMPILE_CACHE: /usr/share/hxcpp
-      HXCPP_CACHE_MB: 2500
     steps:
       - name: Get checkout token
         uses: actions/create-github-app-token@v3
@@ -315,3 +300,150 @@ jobs:
         with:
           butler-key: ${{ secrets.BUTLER_API_KEY}}
           target: ${{ matrix.target }}
+
+  build-android:
+    needs: [gather-tags, docker-image]
+    if: ${{ ! cancelled() }}
+    runs-on: build-set
+    container: ghcr.io/funkincrew/build-dependencies:${{ needs.gather-tags.outputs.primary }}
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    env:
+      BUILD_DEFINES: ${{ github.event.inputs.build-defines || '-DGITHUB_BUILD' }}
+      NDK_VERSION: 29.0.13113456
+    steps:
+      - name: Get checkout token
+        uses: actions/create-github-app-token@v3
+        id: app_token
+        with:
+          app-id: ${{ vars.APP_ID }}
+          private-key: ${{ secrets.APP_PEM }}
+          owner: ${{ github.repository_owner }}
+      - name: Checkout repo
+        uses: funkincrew/ci-checkout@v7.4
+        with:
+          submodules: 'recursive'
+          token: ${{ steps.app_token.outputs.token }}
+          persist-credentials: false
+          submodule-aliases: |
+            https://github.com/FunkinCrew/Funkin.assets > https://github.com/FunkinCrew/Funkin-assets-secret
+            https://github.com/FunkinCrew/Funkin.art > https://github.com/FunkinCrew/Funkin-art-secret
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: >-
+            platform-tools
+            build-tools;35.0.0
+            platforms;android-29
+            platforms;android-35
+            ndk;29.0.13113456
+      - name: Config haxelib
+        run: |
+          haxelib --never newrepo
+          echo "HAXEPATH=$(haxelib config)" >> "$GITHUB_ENV"
+      - name: Restore cached dependencies
+        id: cache-hmm
+        uses: actions/cache@v5
+        with:
+          path: .haxelib
+          key: haxe-hmm-${{ runner.os }}-${{ hashFiles('**/hmm.json') }}
+      - if: ${{ steps.cache-hmm.outputs.cache-hit != 'true' }}
+        name: Install dependencies
+        run: |
+          git config --global 'url.https://x-access-token:${{ steps.app_token.outputs.token }}@github.com/.insteadOf' https://github.com/
+          git config --global advice.detachedHead false
+          haxelib --global git haxelib https://github.com/FunkinCrew/haxelib.git
+          haxelib --global git hmm  https://github.com/FunkinCrew/hmm.git
+          haxelib --global run hmm install -q
+          haxelib --global fixrepo
+          haxelib --global list
+          pushd .haxelib/hxcpp/git/tools/hxcpp && haxe compile.hxml && popd
+      - name: Restore hxcpp cache
+        uses: actions/cache@v5
+        with:
+          path: /usr/share/hxcpp
+          key: hxcpp-android-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            hxcpp-android-${{ github.ref_name }}-
+            hxcpp-android-
+      - name: Restore lime rebuild cache
+        id: cache-lime
+        uses: actions/cache@v5
+        with:
+          path: |
+            .haxelib/lime/git/ndll/Linux64
+            .haxelib/lime/git/ndll/Android
+          key: haxe-lime-android-${{ env.NDK_VERSION }}-${{ hashFiles('**/hmm.json') }}
+      - name: Setup lime
+        run: |
+          haxelib --always run lime setup
+          haxelib run lime rebuild hxcpp
+          haxelib run lime config ANDROID_SDK "$ANDROID_SDK_ROOT"
+          haxelib run lime config ANDROID_NDK_ROOT "$ANDROID_SDK_ROOT/ndk/$NDK_VERSION"
+          haxelib run lime config JAVA_HOME "$JAVA_HOME"
+          haxelib run lime config ANDROID_SETUP true
+      - if: ${{ steps.cache-lime.outputs.cache-hit != 'true' }}
+        name: Rebuild lime
+        run: |
+          haxelib run lime rebuild cpp -64
+          haxelib run lime rebuild android -release -arm64 -DEXCLUDE_ARMV7
+      - name: Restore keystore
+        uses: actions/cache@v5
+        with:
+          path: ~/.android-ci-keystore
+          key: android-ci-keystore-v1
+      - name: Populate .env and keystore
+        env:
+          API_NG_APP_ID: ${{ secrets.API_NG_APP_ID }}
+          API_NG_ENC_KEY: ${{ secrets.API_NG_ENC_KEY }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          keystore="$HOME/.android-ci-keystore/release.keystore"
+          mkdir -p "$(dirname "$keystore")"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$keystore"
+          elif [ ! -f "$keystore" ]; then
+            keytool -genkeypair -keystore "$keystore" -alias funkin -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Funkin CI"
+          fi
+          touch .env
+          grep API_NG_APP_ID .env || echo "API_NG_APP_ID=$API_NG_APP_ID" >> .env
+          grep API_NG_ENC_KEY .env || echo "API_NG_ENC_KEY=$API_NG_ENC_KEY" >> .env
+          echo "KEYSTORE_PATH=$keystore" >> .env
+          echo "KEYSTORE_ALIAS=${KEYSTORE_ALIAS:-funkin}" >> .env
+          echo "KEYSTORE_PASSWORD=${KEYSTORE_PASSWORD:-android}" >> .env
+      - name: Restore Gradle cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-${{ hashFiles('hmm.json', 'project.hxp') }}
+          restore-keys: gradle-android-
+      - name: Configure Gradle
+        run: |
+          mkdir -p ~/.gradle
+          {
+            echo "org.gradle.caching=true"
+            echo "org.gradle.parallel=true"
+            echo "org.gradle.daemon=false"
+          } >> ~/.gradle/gradle.properties
+      - name: Build game
+        run: |
+          haxelib run lime build android -release -arm64 --times $BUILD_DEFINES -DEXCLUDE_ARMV7 -DNO_FEATURE_MOBILE_ADVERTISEMENTS -DNO_FEATURE_MOBILE_IAP
+        timeout-minutes: 180
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-android
+          path: export/release/android/bin/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          compression-level: 0
