@@ -70,7 +70,7 @@ jobs:
 
       - name: Restore haxelib cache
         id: haxelib
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .haxelib
           key: haxelib-${{ matrix.os }}-${{ hashFiles('hmm.json') }}
@@ -85,8 +85,16 @@ jobs:
           git -C .haxelib/lime/git submodule update --init --recursive
           cd .haxelib/hxcpp/git/tools/hxcpp && haxe compile.hxml
 
+      # FunkinCrew's lime uses Log in Font.hx without importing it, which only breaks HTML5
+      - name: Patch Lime for HTML5
+        if: matrix.target == 'html5'
+        run: |
+          font=.haxelib/lime/git/src/lime/text/Font.hx
+          grep -q '^import lime.utils.Log;' "$font" || sed -i '/^import lime.utils.Assets;/a import lime.utils.Log;' "$font"
+          grep -q '^import lime.utils.Log;' "$font"
+
       - name: Restore hxcpp cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .hxcpp_cache
           key: hxcpp-${{ matrix.target }}-${{ github.ref_name }}-${{ github.sha }}
@@ -96,7 +104,7 @@ jobs:
 
       - name: Restore Lime cache
         id: lime
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .haxelib/lime/git/ndll
           key: lime-${{ matrix.target }}-${{ env.NDK_VERSION }}-${{ hashFiles('hmm.json') }}
@@ -137,7 +145,7 @@ jobs:
 
       - name: Setup Android SDK
         if: matrix.target == 'android'
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
         with:
           packages: >-
             platform-tools
@@ -198,7 +206,7 @@ jobs:
           zip -qry Funkin-iOS.ipa Payload
 
       - name: Upload build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-${{ matrix.target }}
           path: ${{ matrix.output }}
