@@ -65,8 +65,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y g++ libx11-dev libxi-dev libxext-dev libxinerama-dev libxrandr-dev libgl-dev libgl1-mesa-dev libasound2-dev libpulse-dev libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev libegl-dev libdrm-dev libgbm-dev libdecor-0-dev libxcursor-dev libxss-dev libxxf86vm-dev libudev-dev libdbus-1-dev libvlc-dev libvlccore-dev libpipewire-0.3-dev libxtst-dev
 
+      # Must run even on a cache hit: the stock haxelib can't find libraries installed by FunkinCrew's one
       - name: Setup haxelib
-        run: haxelib setup "$RUNNER_TEMP/haxelib"
+        run: |
+          haxelib setup "$RUNNER_TEMP/haxelib"
+          haxelib --global git haxelib https://github.com/FunkinCrew/haxelib.git funkin-patches --skip-dependencies
 
       - name: Restore haxelib cache
         id: haxelib
@@ -78,7 +81,6 @@ jobs:
       - name: Install libraries
         if: steps.haxelib.outputs.cache-hit != 'true'
         run: |
-          haxelib --global git haxelib https://github.com/FunkinCrew/haxelib.git funkin-patches --skip-dependencies
           haxelib --global git hmm https://github.com/FunkinCrew/hmm funkin-patches
           haxelib newrepo
           haxelib --global run hmm install -q
