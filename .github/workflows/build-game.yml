@@ -16,6 +16,11 @@ on:
         default: false
   push:
 
+# A newer push on the same branch cancels the older run
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
 jobs:
 
   gather-changes:
@@ -43,7 +48,7 @@ jobs:
             const { payload } = context
             const changes = ${{ steps.filter.outputs.changes }}
             const manual = payload?.commits
-              .some(c => c.message.toLowerCase().replace(/\W/g, " ").includes("docker rebuild"))
+              ?.some(c => c.message.toLowerCase().replace(/\W/g, " ").includes("docker rebuild"))
 
             console.log({ payload, changes, manual, commits: payload.commits })
 
@@ -141,6 +146,7 @@ jobs:
         shell: bash
     env:
       BUILD_DEFINES: ${{ github.event.inputs.build-defines || '-DGITHUB_BUILD' }}
+      HXCPP_CACHE_MB: 2500
     steps:
       - name: Make git happy
         run: |
@@ -170,6 +176,17 @@ jobs:
           cd .haxelib/hxcpp/git/tools/hxcpp
           haxe compile.hxml
           cd ../../../../..
+      - name: Restore hxcpp cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/hxcpp-cache
+          key: haxe-hxcpp-${{ runner.os }}-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            haxe-hxcpp-${{ runner.os }}-${{ github.ref_name }}-
+            haxe-hxcpp-${{ runner.os }}-
+      - name: Enable hxcpp compile cache
+        run: |
+          echo "HXCPP_COMPILE_CACHE=$RUNNER_TEMP/hxcpp-cache" >> "$GITHUB_ENV"
       - name: Populate .env
         run: |
           touch .env
@@ -178,15 +195,15 @@ jobs:
       - name: Build game (windows)
         if: ${{ matrix.target == 'windows' }}
         run: |
-          haxelib run lime build windows -v -release $BUILD_DEFINES
+          haxelib run lime build windows -release --times $BUILD_DEFINES
         timeout-minutes: 120
       - name: Build game (unix)
         if: ${{ matrix.target != 'windows' }}
         run: |
-          haxelib run lime build ${{ matrix.target }} -v -release --times $BUILD_DEFINES
+          haxelib run lime build ${{ matrix.target }} -release --times $BUILD_DEFINES
         timeout-minutes: 120
       - name: Save build artifact to Github Actions
-        if: ${{ github.event.inputs.save-artifact }}
+        if: ${{ github.event.inputs.save-artifact == 'true' }}
         uses: actions/upload-artifact@v7
         with:
           name: build-${{ matrix.target }}
@@ -213,6 +230,8 @@ jobs:
         shell: bash
     env:
       BUILD_DEFINES: ${{ github.event.inputs.build-defines || '-DGITHUB_BUILD' }}
+      HXCPP_COMPILE_CACHE: /usr/share/hxcpp
+      HXCPP_CACHE_MB: 2500
     steps:
       - name: Get checkout token
         uses: actions/create-github-app-token@v3
@@ -257,14 +276,16 @@ jobs:
         with:
           path: /usr/share/hxcpp
           key: haxe-hxcpp-${{ runner.os }}-${{ github.ref_name }}-${{ github.sha }}
-          restore-keys: haxe-hxcpp-${{ runner.os }}-${{ github.ref_name }}
+          restore-keys: |
+            haxe-hxcpp-${{ runner.os }}-${{ github.ref_name }}-
+            haxe-hxcpp-${{ runner.os }}-
       - name: Restore lime rebuild cache
         id: cache-lime
         uses: actions/cache@v5
         with:
           path: .haxelib/lime/git/ndll/Linux64
-          key: haxe-lime-linux64-${{ runner.os }}-${{ hashFiles('**/hmm.json') }}-${{ github.sha }}
-          restore-keys: haxe-lime-linux64-${{ runner.os }}-${{ hashFiles('**/hmm.json') }}
+          # No commit sha here: with it, cache-hit was never true and lime got rebuilt on every commit
+          key: haxe-lime-linux64-${{ runner.os }}-${{ hashFiles('**/hmm.json') }}
       - name: Setup lime
         run: |
           haxelib --always run lime setup
@@ -281,10 +302,10 @@ jobs:
           grep API_NG_ENC_KEY .env || echo API_NG_ENC_KEY=${{ secrets.API_NG_ENC_KEY }} >> .env
       - name: Build game
         run: |
-          haxelib run lime build ${{ matrix.target }} -v -release --times $BUILD_DEFINES
+          haxelib run lime build ${{ matrix.target }} -release --times $BUILD_DEFINES
         timeout-minutes: 120
       - name: Save build artifact to Github Actions
-        if: ${{ github.event.inputs.save-artifact }}
+        if: ${{ github.event.inputs.save-artifact == 'true' }}
         uses: actions/upload-artifact@v7
         with:
           name: build-${{ matrix.target }}
